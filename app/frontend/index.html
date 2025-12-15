@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>7amada AI - Conversational Assistant</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <!-- Main Chat Container -->
+    <div class="chat-container">
+        <!-- Header with bot info -->
+        <div class="chat-header">
+            <div class="header-content">
+                <h1>7amada AI</h1>
+                <p class="subtitle">Your Intelligent Conversational Assistant</p>
+            </div>
+            <div class="header-status">
+                <span class="status-indicator online"></span>
+                <span class="status-text">Online</span>
+            </div>
+        </div>
+
+        <!-- Chat Messages Area -->
+        <div class="chat-messages" id="chatMessages">
+            <!-- Initial greeting message -->
+            <div class="message bot-message">
+                <div class="message-content">
+                    <p>Hello! I'm 7amada, your AI assistant. I can help answer your questions, learn from you, and search the web for information. How can I assist you today?</p>
+                </div>
+                <span class="message-meta">Just now</span>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <div class="input-area">
+            <form id="chatForm" class="chat-input-form">
+                <div class="input-wrapper">
+                    <input 
+                        type="text" 
+                        id="userInput" 
+                        placeholder="Type your question or message here..." 
+                        autocomplete="off"
+                        required
+                    >
+                    <button type="submit" class="send-button">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="22" y1="2" x2="11" y2="13"></line>
+                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                        </svg>
+                    </button>
+                </div>
+            </form>
+            <div class="input-info">
+                💡 Tip: I can answer questions, learn from you, and search the web. Type "hello" to get started!
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Indicator (hidden by default) -->
+    <div class="loading-indicator" id="loadingIndicator">
+        <div class="spinner"></div>
+        <p>7amada is thinking...</p>
+    </div>
+
+    <!-- Script for chat functionality -->
+    <script>
+        // ====================================================================
+        // UTILITY FUNCTIONS
+        // ====================================================================
+
+        /**
+         * Get current timestamp in readable format
+         */
+        function getCurrentTime() {
+            const now = new Date();
+            return now.toLocaleTimeString('en-US', { 
+                hour: '2-digit', 
+                minute: '2-digit',
+                second: '2-digit'
+            });
+        }
+
+        /**
+         * Show loading indicator
+         */
+        function showLoading() {
+            document.getElementById('loadingIndicator').style.display = 'flex';
+        }
+
+        /**
+         * Hide loading indicator
+         */
+        function hideLoading() {
+            document.getElementById('loadingIndicator').style.display = 'none';
+        }
+
+        /**
+         * Scroll chat to the bottom
+         */
+        function scrollToBottom() {
+            const chatMessages = document.getElementById('chatMessages');
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+
+        // ====================================================================
+        // MESSAGE DISPLAY FUNCTIONS
+        // ====================================================================
+
+        /**
+         * Add a user message to the chat history
+         */
+        function addUserMessage(text) {
+            const chatMessages = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message user-message';
+            messageDiv.innerHTML = `
+                <div class="message-content">
+                    <p>${escapeHtml(text)}</p>
+                </div>
+                <span class="message-meta">${getCurrentTime()}</span>
+            `;
+            chatMessages.appendChild(messageDiv);
+            scrollToBottom();
+        }
+
+        /**
+         * Add a bot message to the chat history
+         * Includes source badge and save functionality for web results
+         */
+        function addBotMessage(text, source = 'Internal') {
+            const chatMessages = document.getElementById('chatMessages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = 'message bot-message';
+            
+            // Determine badge color based on source
+            let badgeClass = 'badge-internal';
+            if (source === 'KB') badgeClass = 'badge-kb';
+            else if (source === 'Web') badgeClass = 'badge-web';
+            else if (source === 'Fallback') badgeClass = 'badge-fallback';
+            
+            // Create message content with source badge
+            let htmlContent = `
+                <div class="message-content">
+                    <div class="source-badge ${badgeClass}">
+                        ${source === 'KB' ? '📚 Knowledge Base' : 
+                          source === 'Web' ? '🌐 Web Search' : 
+                          source === 'Fallback' ? '❓ Learning Mode' : 
+                          '⚙️ Internal'}
+                    </div>
+                    <p>${escapeHtml(text)}</p>
+            `;
+            
+            // Add save button for web search results
+            if (source === 'Web') {
+                const lastUserQuery = document.getElementById('userInput').placeholder; // TODO: store last query properly
+                htmlContent += `
+                    <button class="save-answer-btn" onclick="saveBotResponse(this)">
+                        💾 Save this answer
+                    </button>
+                `;
+            }
+            
+            htmlContent += `
+                </div>
+                <span class="message-meta">${getCurrentTime()}</span>
+            `;
+            
+            messageDiv.innerHTML = htmlContent;
+            messageDiv.dataset.source = source;
+            chatMessages.appendChild(messageDiv);
+            scrollToBottom();
+        }
+
+        /**
+         * Escape HTML special characters to prevent XSS
+         */
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // ====================================================================
+        // CHAT API FUNCTIONS
+        // ====================================================================
+
+        // Variable to store the last user query (for saving responses)
+        let lastUserQuery = '';
+        let lastBotResponse = '';
+
+        /**
+         * Send a message to the backend /api/chat endpoint
+         */
+        async function sendMessage(userMessage) {
+            showLoading();
+            lastUserQuery = userMessage;
+
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ message: userMessage })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const data = await response.json();
+                hideLoading();
+
+                // Display bot response
+                addBotMessage(data.response, data.source);
+                lastBotResponse = data.response;
+
+            } catch (error) {
+                hideLoading();
+                console.error('Error:', error);
+                addBotMessage(
+                    'I encountered an error while processing your request. Please try again.',
+                    'Fallback'
+                );
+            }
+        }
+
+        /**
+         * Save the bot's response to the knowledge base
+         * Called when user clicks "Save this answer" button
+         */
+        async function saveBotResponse(buttonElement) {
+            const confirmSave = confirm('Save this answer to my knowledge base?');
+            if (!confirmSave) return;
+
+            showLoading();
+
+            try {
+                // Extract the answer text (remove the button and badge)
+                const messageContent = buttonElement.parentElement;
+                const answerText = messageContent.querySelector('p:last-of-type').textContent;
+
+                const response = await fetch('/api/learn', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        query: lastUserQuery,
+                        answer: answerText
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+
+                const data = await response.json();
+                hideLoading();
+
+                // Show confirmation
+                if (data.success) {
+                    addBotMessage(
+                        'Great! I have saved this information to my knowledge base. I will use this in future conversations.',
+                        'Internal'
+                    );
+                    // Disable the save button after successful save
+                    buttonElement.disabled = true;
+                    buttonElement.style.opacity = '0.5';
+                    buttonElement.textContent = '✓ Saved';
+                } else {
+                    addBotMessage(
+                        `Could not save: ${data.message}`,
+                        'Fallback'
+                    );
+                }
+
+            } catch (error) {
+                hideLoading();
+                console.error('Error saving response:', error);
+                addBotMessage(
+                    'I encountered an error while saving. Please try again.',
+                    'Fallback'
+                );
+            }
+        }
+
+        // ====================================================================
+        // EVENT LISTENERS
+        // ====================================================================
+
+        /**
+         * Form submission handler
+         */
+        document.getElementById('chatForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const userInput = document.getElementById('userInput');
+            const message = userInput.value.trim();
+
+            if (!message) return;
+
+            // Clear input
+            userInput.value = '';
+
+            // Add user message to chat
+            addUserMessage(message);
+
+            // Send message to backend
+            await sendMessage(message);
+        });
+
+        /**
+         * Auto-focus input on page load
+         */
+        window.addEventListener('load', () => {
+            document.getElementById('userInput').focus();
+        });
+
+        /**
+         * Optional: Handle Enter key with Shift for line break, plain Enter for send
+         * (Already handled by form submission, but keeping for reference)
+         */
+        document.getElementById('userInput').addEventListener('keydown', (e) => {
+            // Form submission already handles Enter, so nothing needed here
+            // But this is where you could add special key handling if needed
+        });
+    </script>
+</body>
+</html>
